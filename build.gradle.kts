@@ -9,7 +9,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("io.papermc.paper:paper-api:26.4.build.+")
+    compileOnly("io.papermc.paper:paper-api:26.3.build.+")
 }
 
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(25)) }

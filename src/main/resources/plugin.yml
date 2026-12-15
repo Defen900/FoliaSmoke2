@@ -1,7 +1,7 @@
 name: FoliaSmoke
 version: '1.0'
 main: ru.smoke.SmokePlugin
-api-version: '26.4'
+api-version: '26.3'
 folia-supported: true
 commands:
   smoke:

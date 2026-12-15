@@ -1,0 +1,13 @@
+name: FoliaSmoke
+version: '1.0'
+main: ru.smoke.SmokePlugin
+api-version: '26.4'
+folia-supported: true
+commands:
+  smoke:
+    description: Выдать предмет
+    usage: /smoke <cigarette|vape|liquid|hookah> [игрок]
+    permission: smoke.give
+permissions:
+  smoke.give:
+    default: op

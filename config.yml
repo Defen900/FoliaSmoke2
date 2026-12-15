@@ -1,0 +1,7 @@
+require-lighter: true      # для сигареты нужно огниво в инвентаре
+cooldown-ms: 2500          # пауза между затяжками
+cigarette-puffs: 8
+vape-puffs: 40
+hookah-puffs-per-coal: 15
+cough-after: 8             # затяжек за минуту до кашля и тошноты
+resource-pack: true       # 3D-модели из SmokePack.zip; false = обычные предметы

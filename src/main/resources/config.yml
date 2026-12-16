@@ -7,3 +7,5 @@ cough-after: 8             # затяжек за минуту до кашля и
 resource-pack: true       # 3D-модели из SmokePack.zip; false = обычные предметы
 screen-effects: true      # искажения экрана; false, если от них плохо
 seed-chance: 0.05         # шанс семян из травы
+use-seconds: 1.6        # сколько секунд держать ПКМ для одной затяжки
+glitch-effect: true     # глитч поверх эффекта травы (проверка: /smoke glitch)

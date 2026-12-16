@@ -37,7 +37,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class SmokePlugin extends JavaPlugin implements Listener {
 
-    private NamespacedKey typeKey, puffsKey, litKey;
+    NamespacedKey typeKey, puffsKey, litKey, herbKey;
+    private Herbs herbs;
     // потокобезопасные карты: на Folia игроки обрабатываются в разных потоках
     private final Map<UUID, Long> lastPuff = new ConcurrentHashMap<>();
     private final Map<UUID, Deque<Long>> history = new ConcurrentHashMap<>();
@@ -48,6 +49,10 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         typeKey = new NamespacedKey(this, "type");
         puffsKey = new NamespacedKey(this, "puffs");
         litKey = new NamespacedKey(this, "lit");
+        herbKey = new NamespacedKey(this, "herb");
+        herbs = new Herbs(this);
+        getServer().getPluginManager().registerEvents(herbs, this);
+        herbs.registerRecipes();
         getServer().getPluginManager().registerEvents(this, this);
         registerRecipes();
     }
@@ -55,6 +60,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
     // ---------- предметы ----------
 
     private ItemStack create(String type) {
+        if (type.contains("_")) return herbs.create(type);
         Material material;
         String name;
         int puffs = -1;
@@ -76,7 +82,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         return item;
     }
 
-    private String typeOf(ItemStack item) {
+    String typeOf(ItemStack item) {
         if (item == null || !item.hasItemMeta()) return null;
         return item.getItemMeta().getPersistentDataContainer().get(typeKey, PersistentDataType.STRING);
     }
@@ -141,15 +147,17 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         if (type == null) return;
         // сундуки, двери и т.п. открываются как обычно
         if (block != null && !p.isSneaking() && block.getType().isInteractable()) return;
-        if (type.equals("hookah")) return; // ставится как блок
+        // кальян и семена ставятся, вещества пьются
+        if (type.equals("hookah") || type.startsWith("seed_") || type.startsWith("drug_")) return;
         e.setCancelled(true);
         if (!main) return;
 
         if (type.equals("cigarette")) smokeCigarette(p, item);
         else if (type.equals("vape")) useVape(p, item);
+        else if (type.startsWith("joint_")) herbs.smokeJoint(p, item, type.substring(6));
     }
 
-    private boolean ready(Player p) {
+    boolean ready(Player p) {
         long now = System.currentTimeMillis();
         if (now - lastPuff.getOrDefault(p.getUniqueId(), 0L) < getConfig().getLong("cooldown-ms")) return false;
         lastPuff.put(p.getUniqueId(), now);
@@ -218,7 +226,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         }, null, 20L);
     }
 
-    private void countPuff(Player p) {
+    void countPuff(Player p) {
         long now = System.currentTimeMillis();
         Deque<Long> times = history.computeIfAbsent(p.getUniqueId(), id -> new ArrayDeque<>());
         times.addLast(now);
@@ -245,6 +253,15 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         ItemStack hand = p.getInventory().getItemInMainHand();
         Location top = block.getLocation().add(0.5, 1.0, 0.5);
 
+        String handType = typeOf(hand);
+        if (handType != null && handType.startsWith("dried_")) {
+            stand.getPersistentDataContainer().set(herbKey, PersistentDataType.STRING, handType.substring(6));
+            stand.update();
+            if (p.getGameMode() != GameMode.CREATIVE) hand.setAmount(hand.getAmount() - 1);
+            p.sendActionBar(Component.text("Трава в чаше", NamedTextColor.GREEN));
+            return;
+        }
+
         if (puffs <= 0) {
             if (hand.getType() != Material.CHARCOAL && hand.getType() != Material.COAL) {
                 p.sendActionBar(Component.text("Возьмите уголь и нажмите ПКМ", NamedTextColor.RED));
@@ -259,7 +276,10 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
             block.getWorld().playSound(top, Sound.BLOCK_BUBBLE_COLUMN_UPWARDS_AMBIENT, 1f, 0.7f);
             block.getWorld().spawnParticle(Particle.SMOKE, top, 12, 0.1, 0.1, 0.1, 0.01);
             exhale(p, Particle.CAMPFIRE_COSY_SMOKE, 25, 0.05);
-            countPuff(p);
+            String herb = stand.getPersistentDataContainer().get(herbKey, PersistentDataType.STRING);
+            if (herb != null) herbs.puff(p, herb);
+            else countPuff(p);
+            if (puffs <= 0) stand.getPersistentDataContainer().remove(herbKey);
         }
         stand.getPersistentDataContainer().set(puffsKey, PersistentDataType.INTEGER, puffs);
         stand.update();
@@ -286,7 +306,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         });
     }
 
-    private void removeModel(Block block) {
+    void removeModel(Block block) {
         Location center = block.getLocation().add(0.5, 0.5, 0.5);
         for (var entity : block.getWorld().getNearbyEntities(center, 0.2, 0.2, 0.2)) {
             if (entity instanceof ItemDisplay && entity.getPersistentDataContainer().has(typeKey)) entity.remove();
@@ -321,6 +341,8 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
     // наши предметы нельзя потратить как обычные палки и стержни
     @EventHandler
     public void onCraft(PrepareItemCraftEvent e) {
+        // свои рецепты разрешены
+        if (e.getRecipe() instanceof Keyed keyed && keyed.getKey().getNamespace().equals("foliasmoke")) return;
         for (ItemStack item : e.getInventory().getMatrix()) {
             if (typeOf(item) != null) { e.getInventory().setResult(null); return; }
         }

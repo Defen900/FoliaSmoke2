@@ -54,6 +54,10 @@ final class Herbs implements Listener {
 
     private final SmokePlugin plugin;
     private final Map<UUID, ScheduledTask> effects = new ConcurrentHashMap<>();
+    // кадры шейдера: время передаётся через uniform, поэтому эффект переключается между smoking:<id>_<кадр>
+    private static final int FRAMES = 16;
+    private final Map<UUID, ScheduledTask> shaderTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, List<Key>> shown = new ConcurrentHashMap<>();
 
     Herbs(SmokePlugin plugin) { this.plugin = plugin; }
 
@@ -75,6 +79,7 @@ final class Herbs implements Listener {
             default -> { return null; }
         }
         ItemStack item = new ItemStack(material);
+        if (part[0].equals("joint")) item = plugin.makeUsable(item);
         ItemMeta meta = item.getItemMeta();
         meta.displayName(Component.text(name, NamedTextColor.LIGHT_PURPLE).decoration(TextDecoration.ITALIC, false));
         meta.getPersistentDataContainer().set(plugin.typeKey, PersistentDataType.STRING, type);
@@ -117,11 +122,6 @@ final class Herbs implements Listener {
     }
 
     void smokeJoint(Player p, ItemStack item, String id) {
-        if (plugin.getConfig().getBoolean("require-lighter") && !p.getInventory().contains(Material.FLINT_AND_STEEL)) {
-            p.sendActionBar(Component.text("Нужно огниво", NamedTextColor.RED));
-            return;
-        }
-        if (!plugin.ready(p)) return;
         int left = item.getItemMeta().getPersistentDataContainer()
                 .getOrDefault(plugin.puffsKey, PersistentDataType.INTEGER, 5) - 1;
         if (left <= 0) {
@@ -131,7 +131,6 @@ final class Herbs implements Listener {
             meta.getPersistentDataContainer().set(plugin.puffsKey, PersistentDataType.INTEGER, left);
             item.setItemMeta(meta);
         }
-        p.getWorld().playSound(p.getLocation(), Sound.BLOCK_FIRE_EXTINGUISH, 0.15f, 1.6f);
         puff(p, id);
     }
 
@@ -153,11 +152,45 @@ final class Herbs implements Listener {
 
     // убираем только свои шейдеры
     private void clearScreen(Player p) {
-        for (String id : KINDS.keySet()) p.postEffects().remove(Key.key("smoking", id));
+        ScheduledTask task = shaderTasks.remove(p.getUniqueId());
+        if (task != null) task.cancel();
+        List<Key> old = shown.remove(p.getUniqueId());
+        if (old != null) for (Key k : old) p.postEffects().remove(k);
+    }
+
+    /** На всякий случай убирает любые наши кадры (при входе на сервер). */
+    private void clearAll(Player p) {
+        clearScreen(p);
+        for (String id : KINDS.keySet()) for (int k = 0; k < FRAMES; k++) p.postEffects().remove(Key.key("smoking", id + "_" + k));
+        for (int k = 0; k < FRAMES; k++) p.postEffects().remove(Key.key("smoking", "glitch_" + k));
+    }
+
+    /** Крутит кадры шейдера. id == null: только глитч. */
+    private void startShader(Player p, String id, boolean withGlitch) {
+        clearScreen(p);
+        int[] frame = {0};
+        ScheduledTask task = p.getScheduler().runAtFixedRate(plugin, t -> {
+            List<Key> old = shown.remove(p.getUniqueId());
+            if (old != null) for (Key k : old) p.postEffects().remove(k);
+            int f = frame[0]++ % FRAMES;
+            List<Key> now = new ArrayList<>();
+            if (id != null) now.add(Key.key("smoking", id + "_" + f));
+            if (withGlitch) now.add(Key.key("smoking", "glitch_" + f));
+            for (Key k : now) p.postEffects().add(k);
+            shown.put(p.getUniqueId(), now);
+        }, null, 1L, 2L);
+        if (task != null) shaderTasks.put(p.getUniqueId(), task);
+    }
+
+    /** /smoke glitch: проверка глитча на 15 секунд без курения. */
+    void glitchTest(Player p) {
+        stop(p);
+        startShader(p, null, true);
+        p.getScheduler().runDelayed(plugin, t -> clearScreen(p), null, 300L);
     }
 
     @EventHandler
-    public void onJoin(PlayerJoinEvent e) { clearScreen(e.getPlayer()); }
+    public void onJoin(PlayerJoinEvent e) { clearAll(e.getPlayer()); }
 
     private void start(Player p, String id, int seconds) {
         Kind kind = KINDS.get(id);
@@ -166,7 +199,7 @@ final class Herbs implements Listener {
         p.addPotionEffect(new PotionEffect(kind.bonus(), seconds * 20, 0));
         boolean screen = plugin.getConfig().getBoolean("screen-effects");
         boolean shader = screen && plugin.getConfig().getBoolean("resource-pack");
-        if (shader) p.postEffects().add(Key.key("smoking", id));
+        if (shader) startShader(p, id, plugin.getConfig().getBoolean("glitch-effect", true));
         int[] step = {0};
         ScheduledTask task = p.getScheduler().runAtFixedRate(plugin, t -> {
             if (++step[0] > seconds * 4) {

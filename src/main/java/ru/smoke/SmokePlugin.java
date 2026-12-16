@@ -21,6 +21,7 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ShapedRecipe;
@@ -72,6 +73,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
             default -> { return null; }
         }
         ItemStack item = new ItemStack(material);
+        if (type.equals("cigarette") || type.equals("vape")) item = makeUsable(item);
         ItemMeta meta = item.getItemMeta();
         meta.displayName(Component.text(name, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, type);
@@ -149,12 +151,88 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         if (block != null && !p.isSneaking() && block.getType().isInteractable()) return;
         // кальян и семена ставятся, вещества пьются
         if (type.equals("hookah") || type.startsWith("seed_") || type.startsWith("drug_")) return;
-        e.setCancelled(true);
-        if (!main) return;
+        if (!isSmokable(type)) { e.setCancelled(true); return; }
+        if (!main) { e.setCancelled(true); return; }
 
+        // вейп: заправка жидкостью (Shift + ПКМ, жидкость в левой руке)
+        if (type.equals("vape") && p.isSneaking() && "liquid".equals(typeOf(p.getInventory().getItemInOffHand()))) {
+            e.setCancelled(true);
+            refillVape(p, item);
+            return;
+        }
+        // проверки до начала затяжки
+        String problem = null;
+        if (type.equals("vape")) {
+            if (getPuffs(item) <= 0) problem = "Пусто. Жидкость в левую руку, Shift + ПКМ";
+        } else {
+            boolean lit = type.equals("cigarette") && item.getItemMeta().getPersistentDataContainer().has(litKey);
+            if (!lit && !hasLighter(p)) problem = "Нужно огниво";
+            if (type.startsWith("joint_") && !hasLighter(p)) problem = "Нужно огниво";
+        }
+        if (problem != null) {
+            e.setCancelled(true);
+            p.sendActionBar(Component.text(problem, NamedTextColor.RED));
+            return;
+        }
+        if (!ready(p)) { e.setCancelled(true); return; }
+        // событие НЕ отменяем: клиент начнёт держать предмет (анимация), затяжка засчитается по окончании
+        startSound(p, type, item);
+    }
+
+
+    // ---------- удержание ПКМ: анимация затяжки ----------
+
+    /** Делает предмет «используемым»: удержание ПКМ играет анимацию подношения ко рту (toot_horn). */
+    ItemStack makeUsable(ItemStack item) {
+        double sec = getConfig().getDouble("use-seconds", 1.6);
+        try {
+            return Bukkit.getUnsafe().modifyItemStack(item, String.format(Locale.ROOT,
+                    "[consumable={consume_seconds:%.2ff,animation:\"toot_horn\",has_consume_particles:false,"
+                            + "sound:\"minecraft:intentionally_empty\"}]", sec));
+        } catch (Throwable t) {
+            getLogger().warning("Не удалось добавить consumable: " + t);
+            return item;
+        }
+    }
+
+    boolean isSmokable(String type) {
+        return type != null && (type.equals("cigarette") || type.equals("vape") || type.startsWith("joint_"));
+    }
+
+    /** Свой звук из ресурспака; без пака играет обычный. */
+    void sound(Player p, String custom, Sound fallback, float volume, float pitch) {
+        if (getConfig().getBoolean("resource-pack")) {
+            p.getWorld().playSound(p.getLocation(), "smoking:" + custom, SoundCategory.PLAYERS, volume, 1f);
+        } else {
+            p.getWorld().playSound(p.getLocation(), fallback, volume, pitch);
+        }
+    }
+
+    boolean hasLighter(Player p) {
+        return !getConfig().getBoolean("require-lighter") || p.getInventory().contains(Material.FLINT_AND_STEEL);
+    }
+
+    /** Звук в начале затяжки (пока игрок держит ПКМ). */
+    private void startSound(Player p, String type, ItemStack item) {
+        if (type.equals("vape")) { sound(p, "smoke.vape", Sound.BLOCK_BUBBLE_COLUMN_UPWARDS_AMBIENT, 0.8f, 1.5f); return; }
+        boolean unlit = type.equals("cigarette") && !item.getItemMeta().getPersistentDataContainer().has(litKey);
+        if (unlit || type.startsWith("joint_")) sound(p, "smoke.lighter", Sound.ITEM_FLINTANDSTEEL_USE, 0.6f, 1.2f);
+        p.getScheduler().runDelayed(this, t -> sound(p, "smoke.puff", Sound.BLOCK_FIRE_EXTINGUISH, 0.4f, 1.6f),
+                null, (unlit || type.startsWith("joint_")) ? 12L : 1L);
+    }
+
+    /** Завершение удержания = одна затяжка. */
+    @EventHandler
+    public void onFinishUse(PlayerItemConsumeEvent e) {
+        String type = typeOf(e.getItem());
+        if (!isSmokable(type)) return;
+        e.setCancelled(true); // предмет не съедается
+        Player p = e.getPlayer();
+        ItemStack item = p.getInventory().getItem(e.getHand());
+        if (item == null || !type.equals(typeOf(item))) return;
         if (type.equals("cigarette")) smokeCigarette(p, item);
         else if (type.equals("vape")) useVape(p, item);
-        else if (type.startsWith("joint_")) herbs.smokeJoint(p, item, type.substring(6));
+        else herbs.smokeJoint(p, item, type.substring(6));
     }
 
     boolean ready(Player p) {
@@ -166,16 +244,10 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
 
     private void smokeCigarette(Player p, ItemStack item) {
         boolean lit = item.getItemMeta().getPersistentDataContainer().has(litKey);
-        if (!lit && getConfig().getBoolean("require-lighter") && !p.getInventory().contains(Material.FLINT_AND_STEEL)) {
-            p.sendActionBar(Component.text("Нужно огниво", NamedTextColor.RED));
-            return;
-        }
-        if (!ready(p)) return;
         if (!lit) {
             ItemMeta meta = item.getItemMeta();
             meta.getPersistentDataContainer().set(litKey, PersistentDataType.BYTE, (byte) 1);
             item.setItemMeta(meta);
-            p.getWorld().playSound(p.getLocation(), Sound.ITEM_FLINTANDSTEEL_USE, 0.6f, 1.2f);
         }
         int left = getPuffs(item) - 1;
         if (left <= 0) {
@@ -184,27 +256,21 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         } else {
             setPuffs(item, left);
         }
-        p.getWorld().playSound(p.getLocation(), Sound.BLOCK_FIRE_EXTINGUISH, 0.15f, 1.6f);
         exhale(p, Particle.CAMPFIRE_COSY_SMOKE, 6, 0.03);
         countPuff(p);
     }
 
-    private void useVape(Player p, ItemStack vape) {
+    private void refillVape(Player p, ItemStack vape) {
         ItemStack off = p.getInventory().getItemInOffHand();
-        if (p.isSneaking() && "liquid".equals(typeOf(off))) {
-            setPuffs(vape, getConfig().getInt("vape-puffs"));
-            off.setAmount(off.getAmount() - 1);
-            p.getWorld().playSound(p.getLocation(), Sound.ITEM_BOTTLE_EMPTY, 1f, 1f);
-            return;
-        }
+        setPuffs(vape, getConfig().getInt("vape-puffs"));
+        off.setAmount(off.getAmount() - 1);
+        p.getWorld().playSound(p.getLocation(), Sound.ITEM_BOTTLE_EMPTY, 1f, 1f);
+    }
+
+    private void useVape(Player p, ItemStack vape) {
         int puffs = getPuffs(vape);
-        if (puffs <= 0) {
-            p.sendActionBar(Component.text("Пусто. Жидкость в левую руку, Shift + ПКМ", NamedTextColor.RED));
-            return;
-        }
-        if (!ready(p)) return;
+        if (puffs <= 0) return;
         setPuffs(vape, puffs - 1);
-        p.getWorld().playSound(p.getLocation(), Sound.BLOCK_BUBBLE_COLUMN_UPWARDS_AMBIENT, 0.8f, 1.5f);
         exhale(p, Particle.CLOUD, 35, 0.12);
         countPuff(p);
     }
@@ -213,6 +279,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
     private void exhale(Player p, Particle particle, int amount, double speed) {
         p.getScheduler().runDelayed(this, task -> {
             Vector dir = p.getEyeLocation().getDirection();
+            sound(p, "smoke.exhale", Sound.BLOCK_FIRE_EXTINGUISH, 0.3f, 1.2f);
             Location mouth = p.getEyeLocation().add(dir.clone().multiply(0.35)).subtract(0, 0.15, 0);
             var random = java.util.concurrent.ThreadLocalRandom.current();
             for (int i = 0; i < amount; i++) {
@@ -362,6 +429,13 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length < 1) return false;
+        // проверка глитч-эффекта без курения: /smoke glitch [игрок], 15 секунд
+        if (args[0].equalsIgnoreCase("glitch")) {
+            Player who = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : sender instanceof Player self ? self : null;
+            if (who == null) return false;
+            herbs.glitchTest(who);
+            return true;
+        }
         ItemStack item = create(args[0].toLowerCase(Locale.ROOT));
         Player target = args.length > 1 ? Bukkit.getPlayerExact(args[1])
                 : sender instanceof Player self ? self : null;

@@ -6,7 +6,7 @@ folia-supported: true
 commands:
   smoke:
     description: Выдать предмет
-    usage: /smoke <cigarette|vape|liquid|hookah> [игрок]
+    usage: /smoke <предмет> [игрок]
     permission: smoke.give
 permissions:
   smoke.give:

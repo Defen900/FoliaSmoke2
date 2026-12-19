@@ -1,0 +1,14 @@
+require-lighter: true      # для сигареты нужно огниво в инвентаре
+cooldown-ms: 2500          # пауза между затяжками
+cigarette-puffs: 8
+vape-puffs: 40
+hookah-puffs-per-coal: 15
+cough-after: 8             # затяжек за минуту до кашля и тошноты
+resource-pack: true       # 3D-модели из SmokePack.zip; false = обычные предметы
+screen-effects: true      # искажения экрана; false, если от них плохо
+seed-chance: 0.05         # шанс семян из травы
+use-seconds: 1.6        # сколько секунд держать ПКМ для одной затяжки
+glitch-effect: true     # глитч поверх эффекта травы (проверка: /smoke glitch)
+grow-seconds: 900      # за сколько секунд растение на грядке вырастает полностью
+wild-spawn: true       # дикие травы появляются в новых чанках мира
+wild-chance: 0.15      # шанс россыпи трав на каждый новый чанк (0..1); проверка: /smoke wild

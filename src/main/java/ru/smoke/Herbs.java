@@ -265,26 +265,6 @@ final class Herbs implements Listener {
     }
 
     @EventHandler(ignoreCancelled = true)
-    public void onPlant(BlockPlaceEvent e) {
-        String type = plugin.typeOf(e.getItemInHand());
-        if (type == null || !type.startsWith("seed_")) return;
-        Block b = e.getBlockPlaced();
-        String id = type.substring(5);
-        b.getChunk().getPersistentDataContainer().set(cropKey(b), PersistentDataType.STRING, id);
-        if (plugin.getConfig().getBoolean("resource-pack")) {
-            ItemStack model = new ItemStack(Material.WHEAT_SEEDS);
-            ItemMeta meta = model.getItemMeta();
-            meta.setItemModel(new NamespacedKey("smoking", "plant_" + id));
-            model.setItemMeta(meta);
-            b.getWorld().spawn(b.getLocation().add(0.5, 0.5, 0.5), ItemDisplay.class, display -> {
-                display.setItemStack(model);
-                display.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
-                display.getPersistentDataContainer().set(plugin.typeKey, PersistentDataType.STRING, "plant");
-            });
-        }
-    }
-
-    @EventHandler(ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
         Block b = e.getBlock();
         boolean survival = e.getPlayer().getGameMode() != GameMode.CREATIVE;
@@ -308,12 +288,18 @@ final class Herbs implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onTrample(PlayerInteractEvent e) {
-        if (e.getAction() == Action.PHYSICAL && e.getClickedBlock() != null && isProtected(e.getClickedBlock()))
+        if (e.getAction() != Action.PHYSICAL || e.getClickedBlock() == null) return;
+        Block b = e.getClickedBlock();
+        if (isProtected(b) || (b.getType() == Material.FARMLAND && plugin.hasPlant(b.getRelative(BlockFace.UP))))
             e.setCancelled(true);
     }
 
     @EventHandler(ignoreCancelled = true)
-    public void onMob(EntityChangeBlockEvent e) { if (isProtected(e.getBlock())) e.setCancelled(true); }
+    public void onMob(EntityChangeBlockEvent e) {
+        Block b = e.getBlock();
+        if (isProtected(b) || (b.getType() == Material.FARMLAND && plugin.hasPlant(b.getRelative(BlockFace.UP))))
+            e.setCancelled(true);
+    }
 
     @EventHandler(ignoreCancelled = true)
     public void onWater(BlockFromToEvent e) { if (cropAt(e.getToBlock()) != null) e.setCancelled(true); }

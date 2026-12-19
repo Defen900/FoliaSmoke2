@@ -40,6 +40,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
 
     NamespacedKey typeKey, puffsKey, litKey, herbKey;
     private Herbs herbs;
+    private Plants plants;
     // потокобезопасные карты: на Folia игроки обрабатываются в разных потоках
     private final Map<UUID, Long> lastPuff = new ConcurrentHashMap<>();
     private final Map<UUID, Deque<Long>> history = new ConcurrentHashMap<>();
@@ -53,10 +54,17 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         herbKey = new NamespacedKey(this, "herb");
         herbs = new Herbs(this);
         getServer().getPluginManager().registerEvents(herbs, this);
+        plants = new Plants(this);
+        getServer().getPluginManager().registerEvents(plants, this);
         herbs.registerRecipes();
         getServer().getPluginManager().registerEvents(this, this);
         registerRecipes();
     }
+
+    /** Создать наш предмет по id (для других классов плагина). */
+    ItemStack createItem(String type) { return create(type); }
+
+    boolean hasPlant(Block b) { return plants.plantAt(b) != null; }
 
     // ---------- предметы ----------
 
@@ -434,6 +442,13 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
             Player who = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : sender instanceof Player self ? self : null;
             if (who == null) return false;
             herbs.glitchTest(who);
+            return true;
+        }
+        // /smoke wild [игрок]: россыпь диких трав рядом (проверка)
+        if (args[0].equalsIgnoreCase("wild")) {
+            Player who = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : sender instanceof Player self ? self : null;
+            if (who == null) return false;
+            who.getScheduler().run(this, task -> plants.wildTest(who), null);
             return true;
         }
         ItemStack item = create(args[0].toLowerCase(Locale.ROOT));

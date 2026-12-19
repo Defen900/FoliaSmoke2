@@ -182,7 +182,9 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
             p.sendActionBar(Component.text(problem, NamedTextColor.RED));
             return;
         }
-        if (!ready(p)) { e.setCancelled(true); return; }
+        // только проверка паузы, без побочных эффектов: при взгляде на блок приходят ДВА события
+        // (RIGHT_CLICK_BLOCK, затем RIGHT_CLICK_AIR), и второе раньше отменяло использование
+        if (onCooldown(p)) { e.setCancelled(true); return; }
         // событие НЕ отменяем: клиент начнёт держать предмет (анимация), затяжка засчитается по окончании
         startSound(p, type, item);
     }
@@ -238,9 +240,14 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         ItemStack item = p.getInventory().getItem(e.getHand());
         if (item == null || !type.equals(typeOf(item))) return;
+        lastPuff.put(p.getUniqueId(), System.currentTimeMillis());
         if (type.equals("cigarette")) smokeCigarette(p, item);
         else if (type.equals("vape")) useVape(p, item);
         else herbs.smokeJoint(p, item, type.substring(6));
+    }
+
+    boolean onCooldown(Player p) {
+        return System.currentTimeMillis() - lastPuff.getOrDefault(p.getUniqueId(), 0L) < getConfig().getLong("cooldown-ms");
     }
 
     boolean ready(Player p) {

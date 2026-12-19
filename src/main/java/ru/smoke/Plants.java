@@ -1,6 +1,5 @@
 package ru.smoke;
 
-import com.destroystokyo.paper.event.player.PrePlayerAttackEntityEvent;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -176,13 +175,6 @@ final class Plants implements Listener {
     }
 
     /** Левый клик: вырвать растение (недозревшее даёт только семечко). */
-    @EventHandler
-    public void onAttack(PrePlayerAttackEntityEvent e) {
-        if (!isPlant(e.getAttacked())) return;
-        e.setCancelled(true);
-        harvest((Interaction) e.getAttacked(), e.getPlayer());
-    }
-
     @EventHandler
     public void onDamage(EntityDamageByEntityEvent e) {
         if (!isPlant(e.getEntity())) return;

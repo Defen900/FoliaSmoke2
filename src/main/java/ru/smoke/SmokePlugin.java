@@ -81,7 +81,6 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
             default -> { return null; }
         }
         ItemStack item = new ItemStack(material);
-        if (type.equals("cigarette") || type.equals("vape")) item = makeUsable(item);
         ItemMeta meta = item.getItemMeta();
         meta.displayName(Component.text(name, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, type);
@@ -185,8 +184,15 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         // только проверка паузы, без побочных эффектов: при взгляде на блок приходят ДВА события
         // (RIGHT_CLICK_BLOCK, затем RIGHT_CLICK_AIR), и второе раньше отменяло использование
         if (onCooldown(p)) { e.setCancelled(true); return; }
-        // событие НЕ отменяем: клиент начнёт держать предмет (анимация), затяжка засчитается по окончании
+        // без анимации: затяжка засчитывается сразу по клику, предмет не «используется»
+        e.setCancelled(true);
         startSound(p, type, item);
+        ItemStack inHand = p.getInventory().getItem(e.getHand());
+        if (inHand == null || !type.equals(typeOf(inHand))) return;
+        lastPuff.put(p.getUniqueId(), System.currentTimeMillis());
+        if (type.equals("cigarette")) smokeCigarette(p, inHand);
+        else if (type.equals("vape")) useVape(p, inHand);
+        else herbs.smokeJoint(p, inHand, type.substring(6));
     }
 
 
@@ -272,7 +278,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
             setPuffs(item, left);
         }
         exhale(p, Particle.CAMPFIRE_COSY_SMOKE, 6, 0.03);
-        countPuff(p);
+        relax(p);
     }
 
     private void refillVape(Player p, ItemStack vape) {
@@ -287,7 +293,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         if (puffs <= 0) return;
         setPuffs(vape, puffs - 1);
         exhale(p, Particle.CLOUD, 35, 0.12);
-        countPuff(p);
+        relax(p);
     }
 
     /** Выдох через секунду. Планировщик игрока следует за ним между регионами Folia. */
@@ -308,16 +314,15 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         }, null, 20L);
     }
 
-    void countPuff(Player p) {
-        long now = System.currentTimeMillis();
-        Deque<Long> times = history.computeIfAbsent(p.getUniqueId(), id -> new ArrayDeque<>());
-        times.addLast(now);
-        while (!times.isEmpty() && now - times.peekFirst() > 60_000) times.removeFirst();
-        if (times.size() > getConfig().getInt("cough-after")) {
-            p.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 120, 0));
-            p.getWorld().playSound(p.getLocation(), Sound.ENTITY_PANDA_SNEEZE, 1f, 0.8f);
-            p.sendActionBar(Component.text("*кхе-кхе* Пора сделать перерыв", NamedTextColor.RED));
-        }
+    /** Обычное курение (сигарета, вейп, кальян без трав) ничем не ограничено: ни кашля, ни передоза. */
+    void countPuff(Player p) { }
+
+    /** Расслабление: небольшие бонусы за каждую затяжку. */
+    void relax(Player p) {
+        if (!getConfig().getBoolean("relax-effect", true)) return;
+        p.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 100, 0, true, false, true));
+        p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 200, 0, true, false, true));
+        p.sendActionBar(Component.text("Расслабление", NamedTextColor.AQUA));
     }
 
     // ---------- кальян ----------
@@ -360,7 +365,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
             exhale(p, Particle.CAMPFIRE_COSY_SMOKE, 25, 0.05);
             String herb = stand.getPersistentDataContainer().get(herbKey, PersistentDataType.STRING);
             if (herb != null) herbs.puff(p, herb);
-            else countPuff(p);
+            else relax(p);
             if (puffs <= 0) stand.getPersistentDataContainer().remove(herbKey);
         }
         stand.getPersistentDataContainer().set(puffsKey, PersistentDataType.INTEGER, puffs);

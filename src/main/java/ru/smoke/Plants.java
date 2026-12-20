@@ -234,6 +234,8 @@ final class Plants implements Listener {
         if (biome.contains("dark_forest") || biome.contains("forest") || biome.contains("birch")) { pool.add("neon"); pool.add("shroom"); }
         if (biome.contains("desert") || biome.contains("savanna") || biome.contains("badlands") || biome.contains("plains") || biome.contains("meadow")) pool.add("root");
         if (biome.contains("mushroom")) pool.add("shroom");
+        if (biome.contains("cherry") || biome.contains("flower") || biome.contains("sunflower") || biome.contains("meadow")) pool.add("lumi");
+        if (biome.contains("windswept") || biome.contains("hills") || biome.contains("old_growth") || biome.contains("birch")) pool.add("mint");
         if (pool.isEmpty()) pool = ALL;
         return pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
     }

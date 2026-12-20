@@ -2,6 +2,7 @@ package ru.smoke;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.title.Title;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.*;
 import org.bukkit.block.Block;
@@ -33,6 +34,7 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -78,6 +80,9 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
             case "vape" -> { material = Material.BLAZE_ROD; name = "Вейп"; puffs = getConfig().getInt("vape-puffs"); }
             case "liquid" -> { material = Material.DRAGON_BREATH; name = "Жидкость для вейпа"; }
             case "hookah" -> { material = Material.BREWING_STAND; name = "Кальян"; }
+            case "snusice" -> { material = Material.CLAY_BALL; name = "Снюс «Arctic Ice»"; puffs = getConfig().getInt("snus-pouches", 20); }
+            case "snusberry" -> { material = Material.CLAY_BALL; name = "Снюс «Berry Blast»"; puffs = getConfig().getInt("snus-pouches", 20); }
+            case "snus" -> { material = Material.CLAY_BALL; name = "Снюс «Tropic Mix»"; puffs = getConfig().getInt("snus-pouches", 20); }
             default -> { return null; }
         }
         ItemStack item = new ItemStack(material);
@@ -103,7 +108,7 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
     private void setPuffs(ItemStack item, int puffs) {
         ItemMeta meta = item.getItemMeta();
         meta.getPersistentDataContainer().set(puffsKey, PersistentDataType.INTEGER, puffs);
-        meta.lore(List.of(Component.text("Затяжек: " + puffs, NamedTextColor.GRAY)));
+        meta.lore(List.of(Component.text((typeOf(item) != null && typeOf(item).startsWith("snus") ? "Шайб: " : "Затяжек: ") + puffs, NamedTextColor.GRAY)));
         item.setItemMeta(meta);
     }
 
@@ -112,6 +117,27 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         cig.addIngredient(Material.PAPER);
         cig.addIngredient(Material.DRIED_KELP);
         Bukkit.addRecipe(cig);
+
+        ShapelessRecipe snus = new ShapelessRecipe(new NamespacedKey(this, "snus"), create("snus"));
+        snus.addIngredient(Material.IRON_NUGGET);
+        snus.addIngredient(Material.PAPER);
+        snus.addIngredient(Material.DRIED_KELP);
+        snus.addIngredient(Material.SUGAR);
+        Bukkit.addRecipe(snus);
+
+        ShapelessRecipe snusIce = new ShapelessRecipe(new NamespacedKey(this, "snusice"), create("snusice"));
+        snusIce.addIngredient(Material.IRON_NUGGET);
+        snusIce.addIngredient(Material.PAPER);
+        snusIce.addIngredient(Material.DRIED_KELP);
+        snusIce.addIngredient(Material.SNOWBALL);
+        Bukkit.addRecipe(snusIce);
+
+        ShapelessRecipe snusBerry = new ShapelessRecipe(new NamespacedKey(this, "snusberry"), create("snusberry"));
+        snusBerry.addIngredient(Material.IRON_NUGGET);
+        snusBerry.addIngredient(Material.PAPER);
+        snusBerry.addIngredient(Material.DRIED_KELP);
+        snusBerry.addIngredient(Material.SWEET_BERRIES);
+        Bukkit.addRecipe(snusBerry);
 
         ShapelessRecipe liquid = new ShapelessRecipe(new NamespacedKey(this, "liquid"), create("liquid"));
         liquid.addIngredient(Material.GLASS_BOTTLE);
@@ -156,6 +182,15 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         if (type == null) return;
         // сундуки, двери и т.п. открываются как обычно
         if (block != null && !p.isSneaking() && block.getType().isInteractable()) return;
+        // снюс: ПКМ = шайба под губу
+        if (type.startsWith("snus")) {
+            e.setCancelled(true);
+            if (main) {
+                ItemStack inHand = p.getInventory().getItem(e.getHand());
+                if (inHand != null && type.equals(typeOf(inHand))) useSnus(p, inHand);
+            }
+            return;
+        }
         // кальян и семена ставятся, вещества пьются
         if (type.equals("hookah") || type.startsWith("seed_") || type.startsWith("drug_")) return;
         if (!isSmokable(type)) { e.setCancelled(true); return; }
@@ -323,6 +358,85 @@ public final class SmokePlugin extends JavaPlugin implements Listener {
         p.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 100, 0, true, false, true));
         p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 200, 0, true, false, true));
         p.sendActionBar(Component.text("Расслабление", NamedTextColor.AQUA));
+    }
+
+
+    // ---------- снюс ----------
+
+    private final Map<UUID, double[]> snusDose = new ConcurrentHashMap<>();
+    private final Set<UUID> lipHurt = ConcurrentHashMap.newKeySet();
+
+    /** Шайба под губу: бодрость на минуту; слишком много шайб подряд обжигает губу до крови. */
+    private void useSnus(Player p, ItemStack item) {
+        UUID id = p.getUniqueId();
+        if (lipHurt.contains(id)) {
+            p.sendActionBar(Component.text("Губа болит и кровоточит, снюс сейчас нельзя", NamedTextColor.RED));
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastPuff.getOrDefault(id, 0L) < getConfig().getLong("snus-cooldown-ms", 800)) return;
+        lastPuff.put(id, now);
+        int left = getPuffs(item) - 1;
+        if (left <= 0) {
+            item.setAmount(0);
+            p.sendActionBar(Component.text("Банка снюса опустела", NamedTextColor.GRAY));
+        } else {
+            setPuffs(item, left);
+        }
+        p.getWorld().playSound(p.getLocation(), Sound.ITEM_BUNDLE_INSERT, SoundCategory.PLAYERS, 0.8f, 1.4f);
+        // у каждого вкуса свой бонус и «крепость» (вес для передоза)
+        PotionEffectType eff = PotionEffectType.HASTE;
+        int amp = 0;
+        double weight = 1.0;
+        switch (typeOf(item)) {
+            case "snusice" -> { eff = PotionEffectType.SPEED; weight = 0.75; }   // Arctic Ice: лёгкий, скорость I
+            case "snusberry" -> { amp = 1; weight = 1.5; }                       // Berry Blast: крепкий, спешка II
+            default -> { }                                                       // Tropic Mix: спешка I
+        }
+        p.addPotionEffect(new PotionEffect(eff, 1200, amp, true, false, true));
+        if (!getConfig().getBoolean("snus-overdose", true)) {
+            p.sendActionBar(Component.text("Шайба под губой", NamedTextColor.AQUA));
+            return;
+        }
+        double[] d = snusDose.computeIfAbsent(id, k -> new double[]{0, now});
+        double decayMs = getConfig().getDouble("snus-decay-seconds", 120) * 1000.0;
+        double v;
+        synchronized (d) {
+            d[0] = Math.max(0, d[0] - (now - d[1]) / decayMs) + weight;
+            d[1] = now;
+            v = d[0];
+        }
+        double thr = getConfig().getDouble("snus-threshold", 4);
+        if (v >= thr) lipBurn(p);
+        else if (v >= thr - 1) p.sendActionBar(Component.text("Губу начинает сильно печь...", NamedTextColor.GOLD));
+        else p.sendActionBar(Component.text("Шайба под губой", NamedTextColor.AQUA));
+    }
+
+    /** Передоз снюсом: губу обжигает и она кровоточит. */
+    private void lipBurn(Player p) {
+        UUID id = p.getUniqueId();
+        snusDose.remove(id);
+        if (!lipHurt.add(id)) return;
+        p.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 300, 0));
+        p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_HURT_ON_FIRE, SoundCategory.PLAYERS, 1f, 1.2f);
+        p.showTitle(Title.title(Component.text("Губу обожгло", NamedTextColor.RED), Component.text("Из-под губы идёт кровь...", NamedTextColor.GRAY),
+                Title.Times.times(Duration.ofMillis(200), Duration.ofMillis(2500), Duration.ofMillis(500))));
+        int[] n = {0};
+        p.getScheduler().runAtFixedRate(this, t -> {
+            if (p.isDead() || n[0] > 320) {
+                t.cancel();
+                lipHurt.remove(id);
+                if (!p.isDead()) p.sendActionBar(Component.text("Кровь остановилась", NamedTextColor.GRAY));
+                return;
+            }
+            if (n[0] % 10 == 0) { // капли крови у рта
+                Location mouth = p.getEyeLocation().add(p.getEyeLocation().getDirection().multiply(0.45)).subtract(0, 0.15, 0);
+                p.getWorld().spawnParticle(Particle.DUST, mouth, 4, 0.06, 0.04, 0.06, 0,
+                        new Particle.DustOptions(Color.fromRGB(170, 10, 20), 1.1f));
+            }
+            if (n[0] % 40 == 20 && p.getHealth() > 3.0) p.damage(1.0); // кровотечение, но не до смерти
+            n[0] += 2;
+        }, () -> lipHurt.remove(id), 1L, 2L);
     }
 
     // ---------- кальян ----------
